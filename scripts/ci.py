@@ -102,6 +102,9 @@ def main():
             except (UnicodeError, FileNotFoundError):
                 continue
             for number, line in enumerate(content.splitlines(), 1):
+                # Unified diffs encode an unchanged empty line as one space.
+                if path.suffix == ".patch" and line == " ":
+                    continue
                 # Markdown's two-space hard break is meaningful formatting.
                 trailing = line[len(line.rstrip(" \t")):]
                 if trailing and not (path.suffix == ".md" and trailing == "  "):
