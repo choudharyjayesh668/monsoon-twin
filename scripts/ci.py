@@ -44,9 +44,11 @@ def checks():
     return int(any(result["code"] for result in results))
 
 
-def run(mode, budget=30):
+def run(mode, budget=None):
     if mode == "checks":
         return checks()
+    if budget is None:
+        budget = 60 if mode == "build" else 30
     args = ([sys.executable, __file__, f"_{mode}"] if mode in ("full", "portable") else
             ["docker", "buildx", "build", "--load", "--tag", "monsoon-twin-ci", "."])
     result = command(args, budget)

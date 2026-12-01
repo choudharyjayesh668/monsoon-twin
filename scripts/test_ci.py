@@ -10,11 +10,21 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from ci import command, suite_files
+from ci import command, run, suite_files
 from ci_pytest import Evidence
 
 
 class SafetyTests(unittest.TestCase):
+    def test_only_ci_build_gets_the_approved_minute(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with patch("ci.ARTIFACTS", Path(directory)), patch("ci.command", return_value={"code": 0}) as execute:
+                run("build")
+                self.assertEqual(execute.call_args.args[1], 60)
+                run("portable")
+                self.assertEqual(execute.call_args.args[1], 30)
+                run("build", 9)
+                self.assertEqual(execute.call_args.args[1], 9)
+
     def evidence(self, reports=(), skipped=False, files=None):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)

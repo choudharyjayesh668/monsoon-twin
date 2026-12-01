@@ -48,9 +48,11 @@ remain visible. No API or test retry is requested.
   All 29 original cases are retained with unchanged assertions; eight organiser
   comparisons are isolated under `tests/organizer/`. Two new synthetic cases
   bring portable PR coverage to 23 cases and full coverage to 31.
-- Fails commands at 30 seconds and test files at 20 seconds. Checks setup against
-  15 seconds and the pre-upload work envelope against 35 seconds. All job safety
-  timeouts are one minute. These are failure thresholds, not measured speedups.
+- Fails test execution at 30 seconds and test files at 20 seconds. The Docker
+  execution budget is 60 seconds, explicitly approved by the user. Setup remains
+  15 seconds; pre-upload work is 35 seconds for checks/tests and 75 seconds for
+  build. Build's outer job timeout is two minutes; other jobs retain one minute.
+  These are failure thresholds, not measured speedups.
 - Provides hk 2.14.0 configuration: pre-commit fixes staged whitespace/newlines
   and validates Python syntax; pre-push runs the same checks, full tests and
   Docker build through `python3.12 scripts/ci.py pr`, in parallel, with nine

@@ -35,9 +35,11 @@ expected files still fail. New tests outside `tests/organizer/` automatically jo
 portable feedback. `scripts/ci.py all` remains the full local gate; the pre-push
 hook now runs `scripts/ci.py pr` for the same portable feedback as PR CI.
 
-The Docker build is independent of organiser inputs. Its observed cold-build
-budget failure remains a separate issue; this test split neither hides that
-failure nor changes its deadline.
+The Docker build is independent of organiser inputs. Its execution budget was
+raised to 60 seconds with explicit user approval. The build's pre-upload work
+envelope is 75 seconds (15 seconds setup plus 60 seconds execution), with a
+two-minute outer job timeout for evidence upload/cleanup. Setup, tests and local
+pre-push budgets are unchanged. Exceeding the new build budget still fails.
 
 ## Validate existing open PRs
 

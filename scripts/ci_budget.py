@@ -8,11 +8,11 @@ import time
 
 def main():
     parser = argparse.ArgumentParser(__doc__)
-    parser.add_argument("phase", choices=("setup", "work"))
+    parser.add_argument("phase", choices=("setup", "work", "build-work"))
     parser.add_argument("started", type=Path)
     args = parser.parse_args()
     seconds = time.time() - float(args.started.read_text())
-    budget = 15 if args.phase == "setup" else 35
+    budget = {"setup": 15, "work": 35, "build-work": 75}[args.phase]
     result = {"phase": args.phase, "seconds": seconds, "budget": budget}
     print(json.dumps(result))
     output = Path(".ci-results")

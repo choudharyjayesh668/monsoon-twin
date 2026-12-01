@@ -118,7 +118,7 @@ jobs:
   build:
     name: Build
     runs-on: ubuntu-24.04
-    timeout-minutes: 1
+    timeout-minutes: 2
     steps:
       - name: Start clock
         run: date +%s > "$RUNNER_TEMP/ci-start"
@@ -137,7 +137,7 @@ jobs:
         run: python3 scripts/ci.py build
       - name: Work budget (before evidence upload)
         if: ${{ always() }}
-        run: python3 scripts/ci_budget.py work "$RUNNER_TEMP/ci-start"
+        run: python3 scripts/ci_budget.py build-work "$RUNNER_TEMP/ci-start"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: ${{ always() }}
         with:
