@@ -48,3 +48,8 @@ CLAUDE.md
 
 # Internal team rulebook: stays local
 guidelines-rules.md
+
+# Local CI evidence (uploaded as workflow artifacts).
+.ci-results/
+ci-audit.json
+.tools/

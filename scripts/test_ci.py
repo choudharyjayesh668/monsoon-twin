@@ -1,0 +1,68 @@
+import contextlib
+import io
+from pathlib import Path
+import sys
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+from ci import command
+from ci_pytest import Evidence
+
+
+class SafetyTests(unittest.TestCase):
+    def evidence(self, reports=(), skipped=False, files=None):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        plugin = Evidence(Path(temporary.name) / "tests.json")
+        plugin.collected = ["tests/test_example.py::test_ok"]
+        for when, outcome in reports:
+            plugin.pytest_runtest_logreport(SimpleNamespace(
+                nodeid=plugin.collected[0], when=when, duration=0.01,
+                skipped=outcome == "skipped"))
+        if skipped:
+            plugin.pytest_collectreport(SimpleNamespace(
+                skipped=True, failed=False, nodeid="tests/test_other.py"))
+        session = SimpleNamespace(exitstatus=0)
+        with patch.object(Path, "rglob", return_value=files or [Path("tests/test_example.py")]):
+            with contextlib.redirect_stdout(io.StringIO()):
+                plugin.pytest_sessionfinish(session, 0)
+        return session.exitstatus, plugin
+
+    def test_completed_suite_passes(self):
+        self.assertEqual(self.evidence([("call", "passed")])[0], 0)
+
+    def test_skip_and_missing_execution_cannot_be_green(self):
+        for reports, skipped in (([], False), ([("call", "skipped")], False),
+                                 ([("call", "passed")], True)):
+            with self.subTest(reports=reports, skipped=skipped):
+                self.assertEqual(self.evidence(reports, skipped)[0], 1)
+
+    def test_omitted_file_cannot_be_green(self):
+        self.assertEqual(self.evidence([("call", "passed")], files=[
+            Path("tests/test_example.py"), Path("tests/test_new.py")])[0], 1)
+
+    def test_failures_preserve_nonzero_exit(self):
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(command([sys.executable, "-c", "raise SystemExit(7)"], 1)["code"], 7)
+
+    def test_budget_kills_command_and_fails(self):
+        with contextlib.redirect_stdout(io.StringIO()):
+            result = command([sys.executable, "-c", "import time; time.sleep(5)"], 0.05)
+        self.assertEqual(result["code"], 1)
+        self.assertLess(result["seconds"], 1)
+
+    def test_file_budget_fails(self):
+        code, plugin = self.evidence([("call", "passed")])
+        self.assertEqual(code, 0)
+        plugin.files["tests/test_example.py"] = 20
+        session = SimpleNamespace(exitstatus=0)
+        with patch.object(Path, "rglob", return_value=[Path("tests/test_example.py")]):
+            with contextlib.redirect_stdout(io.StringIO()):
+                plugin.pytest_sessionfinish(session, 0)
+        self.assertEqual(session.exitstatus, 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

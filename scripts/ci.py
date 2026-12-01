@@ -1,0 +1,123 @@
+"""The same fail-closed entry points for local hooks and GitHub Actions."""
+
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+import importlib.util
+import json
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import time
+
+ROOT = Path(__file__).resolve().parents[1]
+ARTIFACTS = ROOT / ".ci-results"
+
+
+def command(args, budget):
+    started = time.monotonic()
+    process = subprocess.Popen(args, cwd=ROOT, start_new_session=True)
+    try:
+        code = process.wait(timeout=budget)
+    except subprocess.TimeoutExpired:
+        os.killpg(process.pid, signal.SIGKILL)
+        process.wait()
+        code = 1
+        print(f"FAIL: command exceeded {budget}s: {args[0]}", flush=True)
+    seconds = time.monotonic() - started
+    return {"command": args, "seconds": seconds,
+            "code": code if seconds < budget else 1, "budget": budget}
+
+
+def checks():
+    # Keep each result: a syntax failure must not suppress the other checks.
+    commands = [
+        ([sys.executable, "-m", "unittest", "discover", "-s", "scripts", "-p", "test_*.py"], 5),
+        ([sys.executable, __file__, "syntax"], 5),
+        ([sys.executable, __file__, "whitespace"], 1),
+    ]
+    with ThreadPoolExecutor(max_workers=len(commands)) as pool:
+        results = list(pool.map(lambda pair: command(*pair), commands))
+    for result in results:
+        print(json.dumps(result), flush=True)
+    return int(any(result["code"] for result in results))
+
+
+def run(mode, budget=30):
+    if mode == "checks":
+        return checks()
+    args = ([sys.executable, __file__, "_full"] if mode == "full" else
+            ["docker", "buildx", "build", "--load", "--tag", "monsoon-twin-ci", "."])
+    result = command(args, budget)
+    (ARTIFACTS / f"{mode}.json").write_text(json.dumps(result) + "\n")
+    return result["code"]
+
+
+def full():
+    missing = []
+    if sys.version_info[:2] != (3, 12):
+        missing.append("Python 3.12 (use the provisioned CI environment)")
+    for module in ("numpy", "torch", "mlx", "xarray", "netCDF4", "fastapi",
+                   "uvicorn", "httpx", "pytest", "monsoon_r1"):
+        if importlib.util.find_spec(module) is None:
+            missing.append(module)
+    data = ROOT.parent / "yug-monsoon-kit-main/release/india_climate_train.nc"
+    if not data.is_file():
+        missing.append("organisers' india_climate_train.nc at the documented sibling path")
+    if missing:
+        print("FAIL: full suite prerequisites missing:\n- " + "\n- ".join(missing))
+        return 1
+    import pytest
+    from ci_pytest import Evidence
+    return int(pytest.main(["tests", "--strict-config", "--strict-markers",
+                            "--durations=0", f"--junitxml={ARTIFACTS / 'junit.xml'}"],
+                           plugins=[Evidence(ARTIFACTS / "tests.json")]))
+
+
+def main():
+    parser = argparse.ArgumentParser(__doc__)
+    parser.add_argument("mode", choices=("checks", "syntax", "whitespace", "full", "build", "all", "_full"))
+    args = parser.parse_args()
+    os.chdir(ROOT)
+    ARTIFACTS.mkdir(exist_ok=True)
+    if args.mode == "whitespace":
+        failed = False
+        # Inspect committed contents too: git diff is empty on an Actions checkout.
+        paths = subprocess.check_output(["git", "ls-files", "-z"], cwd=ROOT).split(b"\0")
+        for name in filter(None, paths):
+            path = ROOT / os.fsdecode(name)
+            try:
+                content = path.read_text()
+            except UnicodeError:
+                continue
+            for number, line in enumerate(content.splitlines(), 1):
+                # Markdown's two-space hard break is meaningful formatting.
+                trailing = line[len(line.rstrip(" \t")):]
+                if trailing and not (path.suffix == ".md" and trailing == "  "):
+                    print(f"{path.relative_to(ROOT)}:{number}: trailing whitespace")
+                    failed = True
+        return int(failed)
+    if args.mode == "syntax":
+        failed = False
+        paths = list(ROOT.glob("*.py"))
+        for directory in ("demo", "tests", "scripts"):
+            paths.extend((ROOT / directory).rglob("*.py"))
+        for path in sorted(paths):
+            try:
+                compile(path.read_bytes(), str(path.relative_to(ROOT)), "exec")
+            except SyntaxError as error:
+                print(error)
+                failed = True
+        return int(failed)
+    if args.mode == "_full":
+        return full()
+    if args.mode != "all":
+        return run(args.mode)
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        results = list(pool.map(lambda mode: run(mode, 9), ("checks", "full", "build")))
+    return int(any(results))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

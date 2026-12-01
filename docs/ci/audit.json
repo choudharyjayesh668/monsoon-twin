@@ -1,0 +1,37 @@
+{
+  "raw": {
+    "repository": "choudharyjayesh668/monsoon-twin",
+    "requested_runs": 150,
+    "available_runs": 0,
+    "runs": [],
+    "jobs": [],
+    "source": "https://api.github.com/repos/choudharyjayesh668/monsoon-twin/actions/runs?per_page=100&page=1",
+    "checked_on": "2026-12-01",
+    "rulesets": [],
+    "branch_protection": "unreadable: integration returned HTTP 403"
+  },
+  "summary": {
+    "runs": 0,
+    "job_attempts": 0,
+    "run_conclusions": {},
+    "workflow_e2e_upper_bound": {
+      "samples": 0,
+      "p50_s": null,
+      "p95_s": null
+    },
+    "pr_e2e_upper_bound": {
+      "samples": 0,
+      "p50_s": null,
+      "p95_s": null
+    },
+    "jobs": [],
+    "method": {
+      "percentiles": "nearest rank; seconds; missing samples never become zero",
+      "phases": "setup ends at first Run: step; running ends at last Run: step; remainder is teardown",
+      "unknown": "without a timed Run: step, setup/running/teardown are unknown",
+      "waiting": "job creation preferred; workflow start fallback includes dependency delay",
+      "workflow_e2e": "created_at to updated_at for completed runs; updated_at can include later metadata updates",
+      "attempts": "all job attempts; no reruns requested"
+    }
+  }
+}
