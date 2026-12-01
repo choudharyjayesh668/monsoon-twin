@@ -91,8 +91,8 @@ is present, but must not be described as module isolation.
 ## One consolidated activation list
 
 1. **GitHub administrative access:** existing rulesets returned `[]`; reading
-   main's legacy protection returned HTTP 403 through the connector. Local `gh`
-   authentication is invalid. Configure a required merge queue on main, require
+   main's legacy protection returned HTTP 403 through the connector. GitHub CLI
+   authentication works outside the network sandbox. Configure a required merge queue on main, require
    all three checks (`Checks`, `Tests`, `Build`), require PRs, block direct
    pushes and bypasses, and retain any existing required checks. An admin must
    verify legacy protection first. This cannot be enforced by committing YAML.

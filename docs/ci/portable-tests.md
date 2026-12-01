@@ -2,6 +2,10 @@
 
 `python3.12 scripts/ci.py portable` runs every project-owned synthetic test and
 needs no organiser wheel, dataset, stats.json, credentials or network at test time.
+`requirements-ci.txt` pins the Apple Silicon test environment. CI installs it
+on a cache miss and caches the entire virtual environment by OS, architecture,
+Python patch version and lockfile hash. Dependencies are saved before candidate
+tests execute; a failed test cannot publish a modified environment cache.
 It exercises the real PyTorch model, FastAPI server, MLX equivalence, rain-cutoff
 selection, NetCDF loader and calendar/climatology functions. The NetCDF file is
 generated under pytest's temporary directory, never sourced from organiser data.
@@ -34,3 +38,23 @@ hook now runs `scripts/ci.py pr` for the same portable feedback as PR CI.
 The Docker build is independent of organiser inputs. Its observed cold-build
 budget failure remains a separate issue; this test split neither hides that
 failure nor changes its deadline.
+
+## Validate existing open PRs
+
+The CI workflow accepts a `source_pr` manual input. Dispatch it from the reviewed
+CI branch to validate a PR's GitHub merge snapshot without pushing to its fork
+or changing main. The helper applies the exact portable-test split only if the
+patch applies cleanly or is already present; conflicting candidate test edits
+fail preparation. Candidate production code and added tests are retained.
+No organiser assets are fetched. Workflow permissions remain read-only.
+
+For example:
+
+```sh
+gh workflow run ci.yml --ref ci/portable-pr-tests --field source_pr=1 --repo choudharyjayesh668/monsoon-twin
+```
+
+Each PR has an independent concurrency group. Manual validation runs belong to
+the CI branch; link their results to the tested PR head separately rather than
+claiming they were native pull_request events. This path runs portable tests;
+ordinary merge_group/main events still require full validation.

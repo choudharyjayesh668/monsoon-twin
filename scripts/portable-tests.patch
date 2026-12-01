@@ -1,0 +1,275 @@
+--- /dev/null
++++ b/tests/organizer/test_calendar.py
+@@ -0,0 +1,31 @@
++import datetime as dt
++
++from monsoon_r1 import contract, stats
++
++import twin
++
++
++def _days(year):
++    d = dt.date(year, 1, 1)
++    while d.year == year:
++        yield d
++        d += dt.timedelta(days=1)
++
++
++def test_clim_slot_matches_the_kit_calendar_in_a_normal_year():
++    for d in _days(2023):
++        s, c = contract.doy_sincos(d.timetuple().tm_yday)
++        assert twin.clim_slot(s, c) == stats._doy_index(d), d
++
++
++def test_clim_slot_is_at_most_one_day_off_in_a_leap_year():
++    for d in _days(2024):
++        s, c = contract.doy_sincos(d.timetuple().tm_yday)
++        gap = abs(twin.clim_slot(s, c) - stats._doy_index(d))
++        assert min(gap, 366 - gap) <= 1, d
++
++
++def test_clim_slot_counts_forecast_steps_forward_across_new_year():
++    s, c = contract.doy_sincos(365)                        # 31 Dec of a normal year
++    assert twin.clim_slot(s, c, 1) == stats._doy_index(dt.date(2024, 1, 1))
++    assert twin.clim_slot(s, c, 8) == stats._doy_index(dt.date(2024, 1, 8))
+--- /dev/null
++++ b/tests/organizer/test_evaluate.py
+@@ -0,0 +1,38 @@
++import numpy as np
++import pytest
++
++import train
++
++import evaluate  # noqa: E402
++
++@pytest.fixture(scope="module")
++def data():
++    X, days, _ = train.load()
++    return X, days, train.climatology(X, days)
++
++
++def test_harness_reproduces_the_damped_persistence_baseline(data):
++    # Oracle computed separately with the kit's own climatology and true calendar dates, on 2021. A normal year, so
++    # the doy_sincos slot equals the calendar slot (in leap years it is a day late from March, see twin.clim_slot).
++    X, days, clim = data
++    f = evaluate.damped_persistence(X, days, clim, evaluate.starts(days, range(2005, 2020)))
++    r = evaluate.forecast_scores(f, X, days, evaluate.starts(days, (2021,)), clim)
++    np.testing.assert_allclose(r["C"]["by_lead"], [0.0697, 0.0314, 0.0102], atol=5e-4)
++    assert r["B"]["mean"] == pytest.approx(-0.0023, abs=5e-4)
++
++
++def test_persistence_scores_zero_against_itself_at_day_one(data):
++    X, days, clim = data
++    r = evaluate.forecast_scores(evaluate.persistence, X, days, evaluate.starts(days, (2020,))[:50], clim)
++    assert r["B"]["by_lead"][0] <= 1e-6                    # never better than the better reference, which is itself
++
++
++def test_dynamics_known_answer_for_persistence(data):
++    X, days, _ = data
++    r = evaluate.dynamics_scores(evaluate.persistence, X, days, evaluate.starts(days, (2021,))[::60], evaluate.stats_std())
++    assert r["valid_14"] == 1.0 and r["null_ok"] == 1.0
++    for name in ("warm_ocean", "monsoon_stall", "arabian_heat"):
++        s = r["shocks"][name]
++        assert s["nonzero"] == 1.0 and s["localized"] == 1.0 and s["stable"] == 1.0
++        assert s["propagates"] == 0.0                         # a frozen shock never spreads
++    assert r["causality_points"] == pytest.approx(15 * 3 / 4)  # 3 of 4 checks on both kit shocks
+--- /dev/null
++++ b/tests/organizer/test_training_data.py
+@@ -0,0 +1,19 @@
++import numpy as np
++from monsoon_r1 import stats
++
++import train
++
++
++def test_climatology_equals_the_graders_recipe():
++    X, days, _ = train.load()
++    keep = slice(0, 3 * 365 + 366)                         # 2005-2008, including 29 Feb 2008; keeps the kit's slow loop quick
++    yyyymmdd = np.array([d.year * 10000 + d.month * 100 + d.day for d in days[keep]])
++    ours = train.climatology(X[keep], days[keep])
++    np.testing.assert_allclose(ours, stats.climatology(X[keep], yyyymmdd), rtol=0, atol=1e-3)
++
++
++def test_load_gives_the_contract_grid_in_physical_units():
++    X, days, static = train.load()
++    assert X.shape == (len(days), 6, 32, 36) and static.shape == (2, 32, 36)
++    assert 250 < X[:, 0].mean() < 310 and X[:, 1].min() >= 0       # t2m in K, rain never negative
++    assert (days[1] - days[0]).days == 1
+--- a/tests/test_evaluate.py
++++ /dev/null
+@@ -1,45 +0,0 @@
+-import numpy as np
+-import pytest
+-
+-import train
+-
+-pytest.importorskip("monsoon_r1")
+-import evaluate  # noqa: E402
+-
+-needs_data = pytest.mark.skipif(not train.DATA.exists(), reason="training data not found")
+-
+-
+-@pytest.fixture(scope="module")
+-def data():
+-    X, days, _ = train.load()
+-    return X, days, train.climatology(X, days)
+-
+-
+-@needs_data
+-def test_harness_reproduces_the_damped_persistence_baseline(data):
+-    # Oracle computed separately with the kit's own climatology and true calendar dates, on 2021. A normal year, so
+-    # the doy_sincos slot equals the calendar slot (in leap years it is a day late from March, see twin.clim_slot).
+-    X, days, clim = data
+-    f = evaluate.damped_persistence(X, days, clim, evaluate.starts(days, range(2005, 2020)))
+-    r = evaluate.forecast_scores(f, X, days, evaluate.starts(days, (2021,)), clim)
+-    np.testing.assert_allclose(r["C"]["by_lead"], [0.0697, 0.0314, 0.0102], atol=5e-4)
+-    assert r["B"]["mean"] == pytest.approx(-0.0023, abs=5e-4)
+-
+-
+-@needs_data
+-def test_persistence_scores_zero_against_itself_at_day_one(data):
+-    X, days, clim = data
+-    r = evaluate.forecast_scores(evaluate.persistence, X, days, evaluate.starts(days, (2020,))[:50], clim)
+-    assert r["B"]["by_lead"][0] <= 1e-6                    # never better than the better reference, which is itself
+-
+-
+-@needs_data
+-def test_dynamics_known_answer_for_persistence(data):
+-    X, days, _ = data
+-    r = evaluate.dynamics_scores(evaluate.persistence, X, days, evaluate.starts(days, (2021,))[::60], evaluate.stats_std())
+-    assert r["valid_14"] == 1.0 and r["null_ok"] == 1.0
+-    for name in ("warm_ocean", "monsoon_stall", "arabian_heat"):
+-        s = r["shocks"][name]
+-        assert s["nonzero"] == 1.0 and s["localized"] == 1.0 and s["stable"] == 1.0
+-        assert s["propagates"] == 0.0                         # a frozen shock never spreads
+-    assert r["causality_points"] == pytest.approx(15 * 3 / 4)  # 3 of 4 checks on both kit shocks
+--- a/tests/test_mlx_twin.py
++++ b/tests/test_mlx_twin.py
+@@ -1,7 +1,4 @@
+ import numpy as np
+-import pytest
+-
+-pytest.importorskip("mlx")
+ import mlx_twin  # noqa: E402
+ from conftest import make_init, make_twin  # noqa: E402
+ 
+--- a/tests/test_train.py
++++ b/tests/test_train.py
+@@ -1,29 +1,9 @@
++import datetime as dt
++
+ import numpy as np
+-import pytest
++import xarray as xr
+ 
+ import train
+-
+-kit = pytest.importorskip("monsoon_r1")
+-from monsoon_r1 import stats  # noqa: E402
+-
+-needs_data = pytest.mark.skipif(not train.DATA.exists(), reason="training data not found")
+-
+-
+-@needs_data
+-def test_climatology_equals_the_graders_recipe():
+-    X, days, _ = train.load()
+-    keep = slice(0, 3 * 365 + 366)                         # 2005-2008, including 29 Feb 2008; keeps the kit's slow loop quick
+-    yyyymmdd = np.array([d.year * 10000 + d.month * 100 + d.day for d in days[keep]])
+-    ours = train.climatology(X[keep], days[keep])
+-    np.testing.assert_allclose(ours, stats.climatology(X[keep], yyyymmdd), rtol=0, atol=1e-3)
+-
+-
+-@needs_data
+-def test_load_gives_the_contract_grid_in_physical_units():
+-    X, days, static = train.load()
+-    assert X.shape == (len(days), 6, 32, 36) and static.shape == (2, 32, 36)
+-    assert 250 < X[:, 0].mean() < 310 and X[:, 1].min() >= 0       # t2m in K, rain never negative
+-    assert (days[1] - days[0]).days == 1
+ 
+ 
+ def test_best_cutoff_finds_the_threshold_that_separates_rain():
+@@ -42,3 +22,43 @@
+     truth = np.where(raw < 1, 15.0, 1.0)
+     zeros = np.zeros_like(truth)
+     assert train.best_cutoff(raw, truth, zeros, zeros, grid=np.arange(4.0, 10.01, 0.25)) == np.inf
++
++
++def test_load_preserves_synthetic_physical_fields_and_calendar(tmp_path):
++    days = np.array(["2024-02-28", "2024-02-29", "2024-03-01"], dtype="datetime64[ns]")
++    values = np.broadcast_to(
++        np.array([290.0, 12.0, -3.0, 4.0, 101000.0, 25.0])[None, :, None, None],
++        (3, 6, 32, 36),
++    ).copy()
++    values[1, 1, 7, 8] = 17.5
++    static = np.arange(2 * 32 * 36, dtype="f8").reshape(2, 32, 36)
++    path = tmp_path / "synthetic.nc"
++    xr.Dataset(
++        {"data": (("time", "channel", "lat", "lon"), values),
++         "static": (("static_channel", "lat", "lon"), static)},
++        coords={"time": days},
++    ).to_netcdf(path, engine="netcdf4")
++
++    loaded, calendar, loaded_static = train.load(path)
++
++    assert loaded.dtype == np.float32 and loaded_static.dtype == np.float32
++    np.testing.assert_array_equal(loaded, values.astype("f4"))
++    np.testing.assert_array_equal(loaded_static, static.astype("f4"))
++    assert calendar.tolist() == [dt.date(2024, 2, 28), dt.date(2024, 2, 29), dt.date(2024, 3, 1)]
++
++
++def test_climatology_averages_calendar_slots_and_smooths_across_new_year():
++    days = [dt.date(2022, 12, 31), dt.date(2023, 1, 1),
++            dt.date(2024, 1, 1), dt.date(2024, 2, 29)]
++    fields = np.broadcast_to(np.array([3.0, 3.0, 9.0, 12.0])[:, None, None, None], (4, 6, 1, 1))
++
++    clim = train.climatology(fields, days, smooth=3)
++
++    assert train.slot(dt.date(2023, 2, 28)) == 58
++    assert train.slot(dt.date(2024, 2, 29)) == 59
++    assert train.slot(dt.date(2023, 3, 1)) == train.slot(dt.date(2024, 3, 1)) == 60
++    assert clim.shape == (366, 6, 1, 1) and clim.dtype == np.float32
++    np.testing.assert_array_equal(clim[[365, 0], :, 0, 0], np.full((2, 6), 3.0))
++    np.testing.assert_array_equal(clim[1, :, 0, 0], np.full(6, 2.0))
++    np.testing.assert_array_equal(clim[58:61, :, 0, 0], np.full((3, 6), 4.0))
++    np.testing.assert_array_equal(clim[2:58], np.zeros((56, 6, 1, 1)))
+--- a/tests/test_twin.py
++++ b/tests/test_twin.py
+@@ -1,38 +1,7 @@
+-import datetime as dt
+-
+ import numpy as np
+ import pytest
+ 
+ import twin
+-
+-kit = pytest.importorskip("monsoon_r1")
+-from monsoon_r1 import contract, stats  # noqa: E402
+-
+-
+-def _days(year):
+-    d = dt.date(year, 1, 1)
+-    while d.year == year:
+-        yield d
+-        d += dt.timedelta(days=1)
+-
+-
+-def test_clim_slot_matches_the_kit_calendar_in_a_normal_year():
+-    for d in _days(2023):
+-        s, c = contract.doy_sincos(d.timetuple().tm_yday)
+-        assert twin.clim_slot(s, c) == stats._doy_index(d), d
+-
+-
+-def test_clim_slot_is_at_most_one_day_off_in_a_leap_year():
+-    for d in _days(2024):
+-        s, c = contract.doy_sincos(d.timetuple().tm_yday)
+-        gap = abs(twin.clim_slot(s, c) - stats._doy_index(d))
+-        assert min(gap, 366 - gap) <= 1, d
+-
+-
+-def test_clim_slot_counts_forecast_steps_forward_across_new_year():
+-    s, c = contract.doy_sincos(365)                        # 31 Dec of a normal year
+-    assert twin.clim_slot(s, c, 1) == stats._doy_index(dt.date(2024, 1, 1))
+-    assert twin.clim_slot(s, c, 8) == stats._doy_index(dt.date(2024, 1, 8))
+ 
+ 
+ # ---- the rollout seam, on an untrained twin with random weights (fixture in conftest.py) -----------------
