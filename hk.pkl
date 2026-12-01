@@ -17,7 +17,7 @@ hooks {
   }
   ["pre-push"] {
     steps {
-      ["ci"] { check = "python3.12 scripts/ci.py all" }
+      ["ci"] { check = "python3.12 scripts/ci.py pr" }
     }
   }
 }

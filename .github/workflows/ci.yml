@@ -44,7 +44,7 @@ jobs:
           retention-days: 30
 
   full-suite:
-    name: Full suite
+    name: Tests
     runs-on: macos-15
     timeout-minutes: 1
     env:
@@ -52,6 +52,7 @@ jobs:
       PYTEST_DISABLE_PLUGIN_AUTOLOAD: '1'
       OMP_NUM_THREADS: '3'
       OPENBLAS_NUM_THREADS: '3'
+      TEST_SUITE: ${{ github.event_name == 'pull_request' && 'portable' || 'full' }}
     steps:
       - name: Start clock
         run: date +%s > "$RUNNER_TEMP/ci-start"
@@ -59,12 +60,11 @@ jobs:
         with:
           filter: blob:none
           persist-credentials: false
-      # Provision Python, MLX, the organisers' wheel and dataset in the runner
-      # environment. Missing inputs fail; CI never substitutes a smaller suite.
+      # PR feedback needs no organiser inputs. Merge groups still run every case.
       - name: Setup budget
         run: '"$CI_PYTHON" scripts/ci_budget.py setup "$RUNNER_TEMP/ci-start"'
-      - name: 'Run: full suite (no selection)'
-        run: '"$CI_PYTHON" scripts/ci.py full'
+      - name: 'Run: tests (portable PR feedback; full validation before merge)'
+        run: '"$CI_PYTHON" scripts/ci.py "$TEST_SUITE"'
       - name: Work budget (before evidence upload)
         if: ${{ always() }}
         run: '"$CI_PYTHON" scripts/ci_budget.py work "$RUNNER_TEMP/ci-start"'

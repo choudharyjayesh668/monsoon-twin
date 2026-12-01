@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from ci import command
+from ci import command, suite_files
 from ci_pytest import Evidence
 
 
@@ -62,6 +62,27 @@ class SafetyTests(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()):
                 plugin.pytest_sessionfinish(session, 0)
         self.assertEqual(session.exitstatus, 1)
+
+    def test_portable_inventory_keeps_every_non_organiser_file(self):
+        root = Path(__file__).resolve().parents[1]
+        fixture = [root / "tests/test_core.py", root / "tests/test_new.py",
+                   root / "tests/organizer/test_contract.py"]
+        with patch.object(Path, "rglob", return_value=fixture):
+            portable = set(suite_files("portable"))
+            full = set(suite_files("full"))
+        self.assertEqual(portable, {"tests/test_core.py", "tests/test_new.py"})
+        self.assertEqual(full - portable, {"tests/organizer/test_contract.py"})
+
+    def test_portable_evidence_still_rejects_incomplete_execution(self):
+        with tempfile.TemporaryDirectory() as directory:
+            plugin = Evidence(Path(directory) / "tests.json",
+                              ["tests/test_core.py"], "portable")
+            plugin.collected = ["tests/test_core.py::test_one", "tests/test_core.py::test_two"]
+            plugin.executed = ["tests/test_core.py::test_one"]
+            session = SimpleNamespace(exitstatus=0)
+            with contextlib.redirect_stdout(io.StringIO()):
+                plugin.pytest_sessionfinish(session, 0)
+            self.assertEqual(session.exitstatus, 1)
 
 
 if __name__ == "__main__":

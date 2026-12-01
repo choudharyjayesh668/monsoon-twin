@@ -1,7 +1,4 @@
 import numpy as np
-import pytest
-
-pytest.importorskip("mlx")
 import mlx_twin  # noqa: E402
 from conftest import make_init, make_twin  # noqa: E402
 
