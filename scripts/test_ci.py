@@ -1,17 +1,30 @@
 import contextlib
 import io
+import os
 from pathlib import Path
+import shutil
+import subprocess
 import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from ci import command
+from ci import command, run, suite_files
 from ci_pytest import Evidence
 
 
 class SafetyTests(unittest.TestCase):
+    def test_only_ci_build_gets_the_approved_minute(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with patch("ci.ARTIFACTS", Path(directory)), patch("ci.command", return_value={"code": 0}) as execute:
+                run("build")
+                self.assertEqual(execute.call_args.args[1], 60)
+                run("portable")
+                self.assertEqual(execute.call_args.args[1], 30)
+                run("build", 9)
+                self.assertEqual(execute.call_args.args[1], 9)
+
     def evidence(self, reports=(), skipped=False, files=None):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
@@ -62,6 +75,42 @@ class SafetyTests(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()):
                 plugin.pytest_sessionfinish(session, 0)
         self.assertEqual(session.exitstatus, 1)
+
+    def test_portable_inventory_keeps_every_non_organiser_file(self):
+        root = Path(__file__).resolve().parents[1]
+        fixture = [root / "tests/test_core.py", root / "tests/test_new.py",
+                   root / "tests/organizer/test_contract.py"]
+        with patch.object(Path, "rglob", return_value=fixture):
+            portable = set(suite_files("portable"))
+            full = set(suite_files("full"))
+        self.assertEqual(portable, {"tests/test_core.py", "tests/test_new.py"})
+        self.assertEqual(full - portable, {"tests/organizer/test_contract.py"})
+
+    def test_portable_evidence_still_rejects_incomplete_execution(self):
+        with tempfile.TemporaryDirectory() as directory:
+            plugin = Evidence(Path(directory) / "tests.json",
+                              ["tests/test_core.py"], "portable")
+            plugin.collected = ["tests/test_core.py::test_one", "tests/test_core.py::test_two"]
+            plugin.executed = ["tests/test_core.py::test_one"]
+            session = SimpleNamespace(exitstatus=0)
+            with contextlib.redirect_stdout(io.StringIO()):
+                plugin.pytest_sessionfinish(session, 0)
+            self.assertEqual(session.exitstatus, 1)
+
+    def test_patch_context_space_is_syntax_but_source_whitespace_still_fails(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "scripts").mkdir()
+            shutil.copyfile(Path(__file__).with_name("ci.py"), root / "scripts/ci.py")
+            (root / "change.patch").write_text("--- a/file.py\n+++ b/file.py\n@@ -1 +1 @@\n \n")
+            env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+            subprocess.run(["git", "init", "--quiet"], cwd=root, env=env, check=True)
+            subprocess.run(["git", "add", "change.patch"], cwd=root, env=env, check=True)
+            check = [sys.executable, "scripts/ci.py", "whitespace"]
+            self.assertEqual(subprocess.run(check, cwd=root, env=env, capture_output=True).returncode, 0)
+            (root / "bad.py").write_text("value = 1 \n")
+            subprocess.run(["git", "add", "bad.py"], cwd=root, env=env, check=True)
+            self.assertEqual(subprocess.run(check, cwd=root, env=env, capture_output=True).returncode, 1)
 
 
 if __name__ == "__main__":

@@ -2,6 +2,7 @@
 
 Repository: `choudharyjayesh668/monsoon-twin`. Baseline commit: `985a282`.
 Audit date: 2026-12-01. This proposed pipeline still needs the prerequisites below.
+PR tests now run without organiser inputs; see [portable tests](portable-tests.md).
 
 ## Measured baseline
 
@@ -28,7 +29,7 @@ remain visible. No API or test retry is requested.
 
 ## What this first change does
 
-- Runs `Checks`, `Full suite`, and `Build` independently on standard GitHub-hosted
+- Runs `Checks`, `Tests`, and `Build` independently on standard GitHub-hosted
   runners (`ubuntu-24.04` and Apple Silicon `macos-15`); no `needs`
   graph, path filters, selection, retries, or `continue-on-error`.
 - Handles PRs, merge groups, pushes to main and manual baseline runs. New PR
@@ -40,16 +41,21 @@ remain visible. No API or test retry is requested.
 - Builds the real production Dockerfile, preserving its conda-forge/OpenBLAS
   dependency choice. Uses the runner's default Docker builder. Cross-run layer
   caching is not configured. Nothing is published.
-- Runs all five application test files in random file order, logs the seed,
+- Runs all portable application tests on PRs and the complete suite on merge
+  groups, main and manual full validation. Both use random file order, log the seed,
   JUnit results, collected/executed cases and per-file durations on every run.
   Missing files, deselection, skips, xfail/xpass and incomplete execution fail.
-  Existing application tests are retained verbatim.
-- Fails commands at 30 seconds and test files at 20 seconds. Checks setup against
-  15 seconds and the pre-upload work envelope against 35 seconds. All job safety
-  timeouts are one minute. These are failure thresholds, not measured speedups.
+  All 29 original cases are retained with unchanged assertions; eight organiser
+  comparisons are isolated under `tests/organizer/`. Two new synthetic cases
+  bring portable PR coverage to 23 cases and full coverage to 31.
+- Fails test execution at 30 seconds and test files at 20 seconds. The Docker
+  execution budget is 60 seconds, explicitly approved by the user. Setup remains
+  15 seconds; pre-upload work is 35 seconds for checks/tests and 75 seconds for
+  build. Build's outer job timeout is two minutes; other jobs retain one minute.
+  These are failure thresholds, not measured speedups.
 - Provides hk 2.14.0 configuration: pre-commit fixes staged whitespace/newlines
   and validates Python syntax; pre-push runs the same checks, full tests and
-  Docker build through `python3.12 scripts/ci.py all`, in parallel, with nine
+  Docker build through `python3.12 scripts/ci.py pr`, in parallel, with nine
   seconds per command. This hook intentionally fails if the complete environment
   is absent or the budget cannot be met. Language formatting/linting is pending.
 
@@ -87,9 +93,9 @@ is present, but must not be described as module isolation.
 ## One consolidated activation list
 
 1. **GitHub administrative access:** existing rulesets returned `[]`; reading
-   main's legacy protection returned HTTP 403 through the connector. Local `gh`
-   authentication is invalid. Configure a required merge queue on main, require
-   all three checks (`Checks`, `Full suite`, `Build`), require PRs, block direct
+   main's legacy protection returned HTTP 403 through the connector. GitHub CLI
+   authentication works outside the network sandbox. Configure a required merge queue on main, require
+   all three checks (`Checks`, `Tests`, `Build`), require PRs, block direct
    pushes and bypasses, and retain any existing required checks. An admin must
    verify legacy protection first. This cannot be enforced by committing YAML.
    No additional runner charge; any GitHub plan charge must be confirmed for the
@@ -102,9 +108,9 @@ is present, but must not be described as module isolation.
    setup must be measured; machines are fresh VMs and warm capacity is not
    configurable here. Artifact storage beyond the included allowance may cost
    extra. No paid runner service has been activated.
-3. **Full-suite environment and external inputs:** provide Python 3.12 with
+3. **Test environment and full-validation inputs:** provide Python 3.12 with
    numpy, torch, MLX, xarray, netCDF4, fastapi, uvicorn, httpx, pytest and the
-   organisers' `monsoon_r1` wheel. Put the authorised climate dataset at
+   organisers' `monsoon_r1` wheel only for full validation. Put its authorised climate dataset at
    `../yug-monsoon-kit-main/release/india_climate_train.nc`. Set repository
    variable `CI_PYTHON` to the executable in that environment. Do not put the
    wheel/data into Git or expose private assets to untrusted PR code without
@@ -115,7 +121,8 @@ is present, but must not be described as module isolation.
    still need a reproducible setup/cache step before the full suite can run.
 4. **GitHub publication:** publish on a review branch without the organisers'
    wheel or climate data. Publication does not provision the full-suite environment
-   or enforce main's merge queue. Complete before/after results need items 1–3.
+   or enforce main's merge queue. Portable PR tests do not require organiser inputs;
+   complete full-suite before/after results still need items 1–3.
 
 Sources checked during this audit:
 [GitHub-hosted runner specifications and public-repository usage](https://docs.github.com/en/actions/reference/runners/github-hosted-runners),
@@ -133,7 +140,8 @@ Sources checked during this audit:
    if needed. Balance from main's timing artifacts and verify disjoint union of
    collected cases. This application has no test database to provision.
 4. Add conservative reachability selection only after a passing full baseline.
-   Until then **every input runs everything**. Future full-run triggers include
+   Until then **every PR input runs every portable test**, and merge groups run
+   the full suite. Future full-run triggers include
    tests/fixtures, dependency and toolchain manifests, CI/selector config, model
    weights, external-input hashes, unknown paths, missing timing/dependency
    metadata and merge groups. Deliberately hide a reachable mutation and require

@@ -9,8 +9,10 @@ import time
 
 
 class Evidence:
-    def __init__(self, output):
+    def __init__(self, output, expected_files=None, suite="full"):
         self.output = Path(output)
+        self.expected_files = expected_files
+        self.suite = suite
         self.seed = int(os.environ.get("CI_TEST_SEED", secrets.randbits(32)))
         self.collected = []
         self.executed = []
@@ -44,7 +46,8 @@ class Evidence:
             self.incomplete.append(report.nodeid)
 
     def pytest_sessionfinish(self, session, exitstatus):
-        expected_files = {str(p) for p in Path("tests").rglob("test_*.py")}
+        expected_files = (set(self.expected_files) if self.expected_files is not None else
+                          {str(p) for p in Path("tests").rglob("test_*.py")})
         actual_files = {node.split("::")[0] for node in self.collected}
         complete = (bool(self.collected) and not self.incomplete
                     and sorted(self.collected) == sorted(self.executed)
@@ -52,6 +55,7 @@ class Evidence:
         slow_files = {p: t for p, t in self.files.items() if t >= 20}
         self.output.parent.mkdir(parents=True, exist_ok=True)
         self.output.write_text(json.dumps({
+            "suite": self.suite, "expected_files": sorted(expected_files),
             "seed": self.seed, "collected": self.collected,
             "executed": self.executed, "incomplete": self.incomplete,
             "file_seconds": self.files, "files_over_budget": slow_files,

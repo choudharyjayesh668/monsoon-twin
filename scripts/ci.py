@@ -44,40 +44,52 @@ def checks():
     return int(any(result["code"] for result in results))
 
 
-def run(mode, budget=30):
+def run(mode, budget=None):
     if mode == "checks":
         return checks()
-    args = ([sys.executable, __file__, "_full"] if mode == "full" else
+    if budget is None:
+        budget = 60 if mode == "build" else 30
+    args = ([sys.executable, __file__, f"_{mode}"] if mode in ("full", "portable") else
             ["docker", "buildx", "build", "--load", "--tag", "monsoon-twin-ci", "."])
     result = command(args, budget)
     (ARTIFACTS / f"{mode}.json").write_text(json.dumps(result) + "\n")
     return result["code"]
 
 
-def full():
+def suite_files(suite):
+    all_files = {str(p.relative_to(ROOT)) for p in (ROOT / "tests").rglob("test_*.py")}
+    external = {path for path in all_files if path.startswith("tests/organizer/")}
+    return sorted(all_files - external if suite == "portable" else all_files)
+
+
+def full(suite="full"):
     missing = []
     if sys.version_info[:2] != (3, 12):
         missing.append("Python 3.12 (use the provisioned CI environment)")
     for module in ("numpy", "torch", "mlx", "xarray", "netCDF4", "fastapi",
-                   "uvicorn", "httpx", "pytest", "monsoon_r1"):
+                   "uvicorn", "httpx", "pytest") + (("monsoon_r1",) if suite == "full" else ()):
         if importlib.util.find_spec(module) is None:
             missing.append(module)
     data = ROOT.parent / "yug-monsoon-kit-main/release/india_climate_train.nc"
-    if not data.is_file():
+    if suite == "full" and not data.is_file():
         missing.append("organisers' india_climate_train.nc at the documented sibling path")
     if missing:
-        print("FAIL: full suite prerequisites missing:\n- " + "\n- ".join(missing))
+        print(f"FAIL: {suite} suite prerequisites missing:\n- " + "\n- ".join(missing))
         return 1
     import pytest
     from ci_pytest import Evidence
-    return int(pytest.main(["tests", "--strict-config", "--strict-markers",
-                            "--durations=0", f"--junitxml={ARTIFACTS / 'junit.xml'}"],
-                           plugins=[Evidence(ARTIFACTS / "tests.json")]))
+    files = suite_files(suite)
+    print(f"CI suite: {suite}; files: {files}", flush=True)
+    if suite == "portable":
+        print("Organiser comparisons are not part of portable feedback; retained for full validation.", flush=True)
+    return int(pytest.main([*files, "--strict-config", "--strict-markers",
+                            "--durations=0", f"--junitxml={ARTIFACTS / (suite + '-junit.xml')}"],
+                           plugins=[Evidence(ARTIFACTS / (suite + '-tests.json'), files, suite)]))
 
 
 def main():
     parser = argparse.ArgumentParser(__doc__)
-    parser.add_argument("mode", choices=("checks", "syntax", "whitespace", "full", "build", "all", "_full"))
+    parser.add_argument("mode", choices=("checks", "syntax", "whitespace", "full", "portable", "build", "all", "pr", "_full", "_portable"))
     args = parser.parse_args()
     os.chdir(ROOT)
     ARTIFACTS.mkdir(exist_ok=True)
@@ -89,9 +101,12 @@ def main():
             path = ROOT / os.fsdecode(name)
             try:
                 content = path.read_text()
-            except UnicodeError:
+            except (UnicodeError, FileNotFoundError):
                 continue
             for number, line in enumerate(content.splitlines(), 1):
+                # Unified diffs encode an unchanged empty line as one space.
+                if path.suffix == ".patch" and line == " ":
+                    continue
                 # Markdown's two-space hard break is meaningful formatting.
                 trailing = line[len(line.rstrip(" \t")):]
                 if trailing and not (path.suffix == ".md" and trailing == "  "):
@@ -110,12 +125,13 @@ def main():
                 print(error)
                 failed = True
         return int(failed)
-    if args.mode == "_full":
-        return full()
-    if args.mode != "all":
+    if args.mode in ("_full", "_portable"):
+        return full(args.mode[1:])
+    if args.mode not in ("all", "pr"):
         return run(args.mode)
+    test_mode = "portable" if args.mode == "pr" else "full"
     with ThreadPoolExecutor(max_workers=3) as pool:
-        results = list(pool.map(lambda mode: run(mode, 9), ("checks", "full", "build")))
+        results = list(pool.map(lambda mode: run(mode, 9), ("checks", test_mode, "build")))
     return int(any(results))
 
 

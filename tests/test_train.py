@@ -1,29 +1,9 @@
+import datetime as dt
+
 import numpy as np
-import pytest
+import xarray as xr
 
 import train
-
-kit = pytest.importorskip("monsoon_r1")
-from monsoon_r1 import stats  # noqa: E402
-
-needs_data = pytest.mark.skipif(not train.DATA.exists(), reason="training data not found")
-
-
-@needs_data
-def test_climatology_equals_the_graders_recipe():
-    X, days, _ = train.load()
-    keep = slice(0, 3 * 365 + 366)                         # 2005-2008, including 29 Feb 2008; keeps the kit's slow loop quick
-    yyyymmdd = np.array([d.year * 10000 + d.month * 100 + d.day for d in days[keep]])
-    ours = train.climatology(X[keep], days[keep])
-    np.testing.assert_allclose(ours, stats.climatology(X[keep], yyyymmdd), rtol=0, atol=1e-3)
-
-
-@needs_data
-def test_load_gives_the_contract_grid_in_physical_units():
-    X, days, static = train.load()
-    assert X.shape == (len(days), 6, 32, 36) and static.shape == (2, 32, 36)
-    assert 250 < X[:, 0].mean() < 310 and X[:, 1].min() >= 0       # t2m in K, rain never negative
-    assert (days[1] - days[0]).days == 1
 
 
 def test_best_cutoff_finds_the_threshold_that_separates_rain():
@@ -42,3 +22,43 @@ def test_best_cutoff_keeps_the_lift_off_when_it_only_adds_false_alarms():
     truth = np.where(raw < 1, 15.0, 1.0)
     zeros = np.zeros_like(truth)
     assert train.best_cutoff(raw, truth, zeros, zeros, grid=np.arange(4.0, 10.01, 0.25)) == np.inf
+
+
+def test_load_preserves_synthetic_physical_fields_and_calendar(tmp_path):
+    days = np.array(["2024-02-28", "2024-02-29", "2024-03-01"], dtype="datetime64[ns]")
+    values = np.broadcast_to(
+        np.array([290.0, 12.0, -3.0, 4.0, 101000.0, 25.0])[None, :, None, None],
+        (3, 6, 32, 36),
+    ).copy()
+    values[1, 1, 7, 8] = 17.5
+    static = np.arange(2 * 32 * 36, dtype="f8").reshape(2, 32, 36)
+    path = tmp_path / "synthetic.nc"
+    xr.Dataset(
+        {"data": (("time", "channel", "lat", "lon"), values),
+         "static": (("static_channel", "lat", "lon"), static)},
+        coords={"time": days},
+    ).to_netcdf(path, engine="netcdf4")
+
+    loaded, calendar, loaded_static = train.load(path)
+
+    assert loaded.dtype == np.float32 and loaded_static.dtype == np.float32
+    np.testing.assert_array_equal(loaded, values.astype("f4"))
+    np.testing.assert_array_equal(loaded_static, static.astype("f4"))
+    assert calendar.tolist() == [dt.date(2024, 2, 28), dt.date(2024, 2, 29), dt.date(2024, 3, 1)]
+
+
+def test_climatology_averages_calendar_slots_and_smooths_across_new_year():
+    days = [dt.date(2022, 12, 31), dt.date(2023, 1, 1),
+            dt.date(2024, 1, 1), dt.date(2024, 2, 29)]
+    fields = np.broadcast_to(np.array([3.0, 3.0, 9.0, 12.0])[:, None, None, None], (4, 6, 1, 1))
+
+    clim = train.climatology(fields, days, smooth=3)
+
+    assert train.slot(dt.date(2023, 2, 28)) == 58
+    assert train.slot(dt.date(2024, 2, 29)) == 59
+    assert train.slot(dt.date(2023, 3, 1)) == train.slot(dt.date(2024, 3, 1)) == 60
+    assert clim.shape == (366, 6, 1, 1) and clim.dtype == np.float32
+    np.testing.assert_array_equal(clim[[365, 0], :, 0, 0], np.full((2, 6), 3.0))
+    np.testing.assert_array_equal(clim[1, :, 0, 0], np.full(6, 2.0))
+    np.testing.assert_array_equal(clim[58:61, :, 0, 0], np.full((3, 6), 4.0))
+    np.testing.assert_array_equal(clim[2:58], np.zeros((56, 6, 1, 1)))
