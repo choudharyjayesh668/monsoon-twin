@@ -3,11 +3,7 @@ import pytest
 
 import train
 
-pytest.importorskip("monsoon_r1")
 import evaluate  # noqa: E402
-
-needs_data = pytest.mark.skipif(not train.DATA.exists(), reason="training data not found")
-
 
 @pytest.fixture(scope="module")
 def data():
@@ -15,7 +11,6 @@ def data():
     return X, days, train.climatology(X, days)
 
 
-@needs_data
 def test_harness_reproduces_the_damped_persistence_baseline(data):
     # Oracle computed separately with the kit's own climatology and true calendar dates, on 2021. A normal year, so
     # the doy_sincos slot equals the calendar slot (in leap years it is a day late from March, see twin.clim_slot).
@@ -26,14 +21,12 @@ def test_harness_reproduces_the_damped_persistence_baseline(data):
     assert r["B"]["mean"] == pytest.approx(-0.0023, abs=5e-4)
 
 
-@needs_data
 def test_persistence_scores_zero_against_itself_at_day_one(data):
     X, days, clim = data
     r = evaluate.forecast_scores(evaluate.persistence, X, days, evaluate.starts(days, (2020,))[:50], clim)
     assert r["B"]["by_lead"][0] <= 1e-6                    # never better than the better reference, which is itself
 
 
-@needs_data
 def test_dynamics_known_answer_for_persistence(data):
     X, days, _ = data
     r = evaluate.dynamics_scores(evaluate.persistence, X, days, evaluate.starts(days, (2021,))[::60], evaluate.stats_std())

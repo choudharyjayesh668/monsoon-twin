@@ -1,0 +1,23 @@
+amends "package://github.com/jdx/hk/releases/download/v2.14.0/hk@2.14.0#/Config.pkl"
+import "package://github.com/jdx/hk/releases/download/v2.14.0/hk@2.14.0#/Builtins.pkl"
+
+hooks {
+  ["pre-commit"] {
+    fix = true
+    stage = true
+    stash = "git"
+    steps {
+      ["trailing_whitespace"] = Builtins.trailing_whitespace
+      ["newlines"] = Builtins.newlines
+      ["python_syntax"] {
+        glob = List("**/*.py")
+        check = "python3 scripts/ci.py syntax"
+      }
+    }
+  }
+  ["pre-push"] {
+    steps {
+      ["ci"] { check = "python3.12 scripts/ci.py pr" }
+    }
+  }
+}

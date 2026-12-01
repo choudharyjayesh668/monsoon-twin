@@ -10,3 +10,5 @@ brief
 docs
 dashboard
 *.nc
+.ci-results/
+.tools/
