@@ -39,6 +39,7 @@ jobs:
         with:
           name: checks-evidence
           path: .ci-results/
+          include-hidden-files: true
           if-no-files-found: error
           retention-days: 30
 
@@ -72,6 +73,7 @@ jobs:
         with:
           name: full-suite-evidence
           path: .ci-results/
+          include-hidden-files: true
           if-no-files-found: error
           retention-days: 30
 
@@ -98,5 +100,6 @@ jobs:
         with:
           name: build-evidence
           path: .ci-results/
+          include-hidden-files: true
           if-no-files-found: error
           retention-days: 30
